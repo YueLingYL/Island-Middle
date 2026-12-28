@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Island Middle</string>
-    <string name="xposed_description">让平板走手机/折叠屏的灵动岛逻辑（IS_PAD=false）</string>
-    <string-array name="xposed_scope">
-        <item>com.android.systemui</item>
-    </string-array>
+    <string name="module_description">Make the HyperOS tablet Dynamic Island follow the phone / foldable code path.</string>
 </resources>

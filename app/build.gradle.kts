@@ -55,6 +55,14 @@ android {
     buildFeatures {
         compose = true
     }
+
+    // modern Xposed API 的入口声明放在 META-INF/xposed/，必须原样进 APK。
+    packaging {
+        resources {
+            merges += "META-INF/xposed/*"
+            excludes += "**"
+        }
+    }
 }
 
 kotlin {
@@ -85,7 +93,10 @@ dependencies {
     implementation("androidx.navigationevent:navigationevent-android:1.1.2")
     implementation("androidx.navigationevent:navigationevent-compose-android:1.1.2")
 
-    compileOnly("de.robv.android.xposed:api:82")
+    // libxposed API 102：现代 Xposed API，模块入口不打包 API，运行时由框架提供。
+    compileOnly("io.github.libxposed:api:102.0.0")
+    // App 端经 XposedService 写 RemotePreferences，SystemUI 侧 Hook 只读。
+    implementation("io.github.libxposed:service:102.0.0")
 
     constraints {
         implementation("org.jetbrains.kotlin:kotlin-stdlib") {

@@ -6,8 +6,12 @@
          所有模糊入口都由 isRuntimeShaderSupported() 关闭并回退为不透明实色。 -->
     <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
 
+    <!-- libxposed 现代 API：模块名/描述用 android:label/android:description，
+         作用域和入口改由 META-INF/xposed/ 下资源声明，不再使用 xposed* meta-data。 -->
     <application
+        android:name=".IslandApp"
         android:allowBackup="true"
+        android:description="@string/module_description"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.IslandMiddle">
@@ -21,19 +25,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <meta-data
-            android:name="xposedmodule"
-            android:value="true" />
-        <meta-data
-            android:name="xposeddescription"
-            android:value="LSPosed module: make the HyperOS tablet Dynamic Island follow the phone / foldable code path." />
-        <meta-data
-            android:name="xposedminversion"
-            android:value="93" />
-        <meta-data
-            android:name="xposedscope"
-            android:resource="@array/xposed_scope" />
     </application>
 
 </manifest>

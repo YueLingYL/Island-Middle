@@ -83,7 +83,10 @@ import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import io.github.libxposed.service.XposedService
 import java.util.concurrent.TimeUnit
+
+private const val REMOTE_CONFIG_GROUP = "config"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -135,6 +138,7 @@ private sealed class DialogInfo {
 
 private enum class Tab(val title: String, val subtitle: String) {
     Home("主页", "开关、状态与强停操作"),
+    SystemUi("SystemUI", "让 SystemUI 也走折叠屏"),
     About("关于", "应用信息、原理与说明")
 }
 
@@ -151,20 +155,40 @@ private fun IslandMiddleApp() {
     MiuixTheme {
         val context = view.context
         val scope = rememberCoroutineScope()
-        // New XSharedPreferences（xposedminversion >= 93）：必须以 MODE_WORLD_READABLE 获取，
-        // LSPosed 才会把配置文件设为可读；否则 SystemUI 侧 XSharedPreferences 读到的永远是
-        // 默认值（device_mode 恒为 phone）。非 LSPosed 环境会抛 SecurityException，回退 PRIVATE。
+        // libxposed API 102：本地 SharedPreferences 只服务 UI；SystemUI 侧 Hook 通过
+        // RemotePreferences 读取，每次写入 enabled/device_mode 后同步过去。
         val prefs = remember {
-            @Suppress("DEPRECATION")
+            context.getSharedPreferences("config", Context.MODE_PRIVATE)
+        }
+        val app = remember(context) { context.applicationContext as IslandApp }
+        var xposedService by remember { mutableStateOf<XposedService?>(null) }
+
+        fun syncRemoteConfig(service: XposedService?) {
+            if (service == null) return
             try {
-                context.getSharedPreferences("config", Context.MODE_WORLD_READABLE)
-            } catch (_: SecurityException) {
-                context.getSharedPreferences("config", Context.MODE_PRIVATE)
+                service.getRemotePreferences(REMOTE_CONFIG_GROUP).edit()?.apply {
+                    putBoolean("enabled", prefs.getBoolean("enabled", true))
+                    putString("device_mode", prefs.getString("device_mode", "phone") ?: "phone")
+                    putBoolean("systemui_fold", prefs.getBoolean("systemui_fold", false))
+                    apply()
+                }
+            } catch (_: Throwable) {
+                // 框架未就绪时保持默认值，下一次服务绑定会重试。
             }
+        }
+
+        DisposableEffect(app) {
+            val listener = IslandApp.ServiceStateListener { service ->
+                xposedService = service
+                if (service != null) syncRemoteConfig(service)
+            }
+            app.addServiceStateListener(listener, notifyImmediately = true)
+            onDispose { app.removeServiceStateListener(listener) }
         }
 
         var enabled by remember { mutableStateOf(prefs.getBoolean("enabled", true)) }
         var deviceMode by remember { mutableStateOf(prefs.getString("device_mode", "phone") ?: "phone") }
+        var systemUiFold by remember { mutableStateOf(prefs.getBoolean("systemui_fold", false)) }
         var checking by remember { mutableStateOf(false) }
         var statusText by remember { mutableStateOf("") }
         var dialog by remember { mutableStateOf<DialogInfo?>(null) }
@@ -194,6 +218,7 @@ private fun IslandMiddleApp() {
         fun onEnabledChange(value: Boolean) {
             enabled = value
             prefs.edit().putBoolean("enabled", value).apply()
+            syncRemoteConfig(xposedService)
             statusText = if (value) "已开启，强停 SystemUI 后生效" else "已关闭，强停 SystemUI 后生效"
             appendDebug("启用 Hook → $value（已写入 config）")
         }
@@ -201,8 +226,17 @@ private fun IslandMiddleApp() {
         fun onDeviceModeChange(value: String) {
             deviceMode = value
             prefs.edit().putString("device_mode", value).apply()
+            syncRemoteConfig(xposedService)
             statusText = "已切换为${if (value == "fold") "折叠屏逻辑" else "手机逻辑"}，强停 SystemUI 后生效"
             appendDebug("设备逻辑 → ${if (value == "fold") "折叠屏(fold)" else "手机(phone)"}（已写入 config）")
+        }
+
+        fun onSystemUiFoldChange(value: Boolean) {
+            systemUiFold = value
+            prefs.edit().putBoolean("systemui_fold", value).apply()
+            syncRemoteConfig(xposedService)
+            statusText = "SystemUI 折叠逻辑已${if (value) "开启" else "关闭"}，强停 SystemUI 后生效"
+            appendDebug("SystemUI 折叠 → $value（已写入 config）")
         }
 
         fun onGlassEnabledChange(value: Boolean) {
@@ -381,6 +415,8 @@ private fun IslandMiddleApp() {
                             onEnabledChange = ::onEnabledChange,
                             deviceMode = deviceMode,
                             onDeviceModeChange = ::onDeviceModeChange,
+                            systemUiFold = systemUiFold,
+                            onSystemUiFoldChange = ::onSystemUiFoldChange,
                             checking = checking,
                             statusText = statusText,
                             onStartCheck = ::startCheckSu,
@@ -415,6 +451,8 @@ private fun IslandMiddleApp() {
                                 onEnabledChange = ::onEnabledChange,
                                 deviceMode = deviceMode,
                                 onDeviceModeChange = ::onDeviceModeChange,
+                                systemUiFold = systemUiFold,
+                                onSystemUiFoldChange = ::onSystemUiFoldChange,
                                 checking = checking,
                                 statusText = statusText,
                                 onStartCheck = ::startCheckSu,
@@ -437,6 +475,8 @@ private fun IslandMiddleApp() {
                             onEnabledChange = ::onEnabledChange,
                             deviceMode = deviceMode,
                             onDeviceModeChange = ::onDeviceModeChange,
+                            systemUiFold = systemUiFold,
+                            onSystemUiFoldChange = ::onSystemUiFoldChange,
                             checking = checking,
                             statusText = statusText,
                             onStartCheck = ::startCheckSu,
@@ -503,6 +543,7 @@ private fun IslandMiddleApp() {
 
 private fun tabIcon(tab: Tab) = when (tab) {
     Tab.Home -> MiuixIcons.Home
+    Tab.SystemUi -> MiuixIcons.Settings
     Tab.About -> MiuixIcons.Info
 }
 
@@ -519,6 +560,8 @@ private fun PageBody(
     onEnabledChange: (Boolean) -> Unit,
     deviceMode: String,
     onDeviceModeChange: (String) -> Unit,
+    systemUiFold: Boolean,
+    onSystemUiFoldChange: (Boolean) -> Unit,
     checking: Boolean,
     statusText: String,
     onStartCheck: () -> Unit,
@@ -552,6 +595,7 @@ private fun PageBody(
                             onEnabledChange = onEnabledChange,
                             deviceMode = deviceMode,
                             onDeviceModeChange = onDeviceModeChange,
+                            systemUiFold = systemUiFold,
                             checking = checking,
                             statusText = statusText,
                             onStartCheck = onStartCheck,
@@ -559,6 +603,11 @@ private fun PageBody(
                             onRefreshDebug = onRefreshDebug,
                             onCopyDebug = onCopyDebug,
                             onClearDebug = onClearDebug
+                        )
+                        1 -> SystemUiPage(
+                            systemUiFold = systemUiFold,
+                            onSystemUiFoldChange = onSystemUiFoldChange,
+                            deviceMode = deviceMode
                         )
                         else -> AboutPage()
                     }
@@ -623,6 +672,7 @@ private fun HomePage(
     onEnabledChange: (Boolean) -> Unit,
     deviceMode: String,
     onDeviceModeChange: (String) -> Unit,
+    systemUiFold: Boolean,
     checking: Boolean,
     statusText: String,
     onStartCheck: () -> Unit,
@@ -673,6 +723,13 @@ private fun HomePage(
                 label = "设备逻辑",
                 value = if (deviceMode == "fold") "折叠屏逻辑" else "手机逻辑",
                 valueColor = MiuixTheme.colorScheme.primary
+            )
+            HorizontalDivider()
+            StatusRow(
+                label = "SystemUI 逻辑",
+                value = if (systemUiFold || deviceMode == "fold") "折叠屏逻辑" else "手机逻辑",
+                valueColor = if (systemUiFold || deviceMode == "fold") MiuixTheme.colorScheme.primary
+                else MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
             HorizontalDivider()
             StatusRow(
@@ -798,6 +855,64 @@ private fun HomePage(
 }
 
 @Composable
+private fun SystemUiPage(
+    systemUiFold: Boolean,
+    onSystemUiFoldChange: (Boolean) -> Unit,
+    deviceMode: String
+) {
+    SectionCard(title = "SystemUI 折叠屏") {
+        SwitchPreference(
+            checked = systemUiFold,
+            onCheckedChange = onSystemUiFoldChange,
+            title = "SystemUI 也走折叠屏",
+            summary = if (systemUiFold)
+                "SystemUI 读取折叠屏参数，强停后生效"
+            else
+                "独立于灵动岛；岛仍按主页的设备逻辑显示",
+            insideMargin = PaddingValues(20.dp, 10.dp)
+        )
+    }
+
+    SectionCard(title = "当前组合") {
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            StatusRow(
+                label = "灵动岛逻辑",
+                value = if (deviceMode == "fold") "折叠屏" else "手机",
+                valueColor = if (deviceMode == "fold") MiuixTheme.colorScheme.primary
+                else MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            HorizontalDivider()
+            StatusRow(
+                label = "SystemUI 逻辑",
+                value = if (systemUiFold || deviceMode == "fold") "折叠屏" else "手机",
+                valueColor = if (systemUiFold || deviceMode == "fold") MiuixTheme.colorScheme.primary
+                else MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+        }
+    }
+
+    SectionCard(title = "说明") {
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+            Text(
+                text = "主页选「折叠屏逻辑」时，SystemProperties 的 hook 已是进程级，" +
+                    "MiuiConfigs.IS_FOLD 在类初始化时就会读到折叠值。但控制中心横屏是否按平板" +
+                    "布局，取决于硬件折叠状态（平板上永远是未展开），所以还需要本开关：它会在 " +
+                    "SystemUI 侧伪造已展开状态，让控制中心横屏走平板大屏布局。与岛的模式独立，" +
+                    "岛仍按主页选择的手机/折叠逻辑显示。",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "改完后请强停 SystemUI（主页快捷操作）让 Hook 重新读取配置。",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+        }
+    }
+}
+
+@Composable
 private fun numberedItem(number: String, text: String) {
     Row(
         modifier = Modifier
@@ -870,7 +985,7 @@ private fun AboutPage() {
             HorizontalDivider()
             StatusRow(
                 label = "框架",
-                value = "LSPosed (Xposed API 82)",
+                value = "libxposed API 102",
                 valueColor = MiuixTheme.colorScheme.primary
             )
         }
@@ -973,20 +1088,20 @@ private fun collectDiagnostics(): String {
                 "/data/user/0/io.github.yuelingyl.islandmiddle/files/ 2>&1"
         )
     ).append('\n')
-    // New XSharedPreferences 会把配置重定向到 /data/misc/apexdata/<uuid>/prefs/<pkg>/，
-    // dataDir 下的 shared_prefs/config.xml 反而可能不存在 —— 只看它会误判成"没写进去"。
-    sb.append("—— 真实配置文件（New XSharedPreferences 重定向） ——\n")
-    sb.append(
-        su(
-            "ls -laZ \$(find /data/misc/apexdata -name config.xml 2>/dev/null | " +
-                "grep islandmiddle)"
-        )
-    ).append('\n')
+    // libxposed API 102：Hook 侧读的是框架托管的 RemotePreferences(group=config)，
+    // App 侧 shared_prefs/config.xml 只是本地副本，不再依赖全局可读文件。
+    sb.append("—— 配置通道 ——\n")
+    sb.append("local: shared_prefs/config.xml (MODE_PRIVATE)\n")
+    sb.append("hook: XposedService RemotePreferences(group=config)\n")
     sb.append("—— 模块关键日志 ——\n")
+    // libxposed API 102 的日志走 LSPosedFramework 标签，格式：
+    //   (com.android.systemui)[io.github.yuelingyl.islandmiddle,IslandMiddle,<id>,0,1] device mode = fold
+    // 旧格式 "IslandMiddle: xxx" 已不存在，必须按新格式抓，否则诊断里这块是空的。
     sb.append(
         su(
-            "grep -E 'IslandMiddle: (device mode|fold props|forced true|hooked|hooks installed)' " +
-                "/data/adb/lspd/log/modules_*.log | tail -40"
+            "grep -h -E 'IslandMiddle.*(loaded in|device mode|fold props|fold state|isFolded|forced|hooked|hooks installed|setScale|swallowed)' " +
+                "/data/adb/lspd/log/modules_*.log 2>/dev/null | " +
+                "sed -E 's/.*IslandMiddle,[^]]*] //' | tail -40"
         )
     )
     return sb.toString()
